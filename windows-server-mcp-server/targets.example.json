@@ -1,0 +1,5 @@
+{
+  "targets": [
+    { "id": "lab-web", "computerName": "web01.example.test" }
+  ]
+}
