@@ -41,24 +41,36 @@ function Get-ScheduledTask {
 function Get-ScheduledTaskInfo {
     param([Parameter(ValueFromPipeline=$true)]$InputObject)
     process {
-        [pscustomobject]@{ LastRunTime=[datetime]'2026-01-01Z'; NextRunTime=[datetime]'2026-01-02Z'; LastTaskResult=0; NumberOfMissedRuns=0 }
+        $lastRunTime = [datetime]'2026-01-01Z'
+        $nextRunTime = [datetime]'2026-01-02Z'
+        if ($env:INVENTORY_TEST_FAILURE -eq 'null-last-run') { $lastRunTime = $null }
+        if ($env:INVENTORY_TEST_FAILURE -eq 'null-next-run') { $nextRunTime = $null }
+        [pscustomobject]@{ LastRunTime=$lastRunTime; NextRunTime=$nextRunTime; LastTaskResult=0; NumberOfMissedRuns=0 }
     }
+}
+function Get-Module {
+    param($Name, [switch]$ListAvailable, $ErrorAction)
+    if ($Name -ne 'WebAdministration' -or -not $ListAvailable) { throw 'Unexpected module lookup' }
+    if ($env:INVENTORY_TEST_FAILURE -eq 'missing-iis-module') { return }
+    [pscustomobject]@{ Name = 'WebAdministration' }
 }
 function Import-Module {
     param($Name, $ErrorAction)
     if ($Name -ne 'WebAdministration') { throw 'Unexpected module' }
-    if ($env:INVENTORY_TEST_FAILURE -eq 'iis') { throw 'IIS role unavailable' }
+    if ($env:INVENTORY_TEST_FAILURE -eq 'iis-import') { throw 'SENSITIVE_SENTINEL: import failed' }
+    if ($env:INVENTORY_TEST_FAILURE -eq 'iis-access') { throw [System.UnauthorizedAccessException]::new('SENSITIVE_SENTINEL') }
 }
 function Get-Website {
     [pscustomobject]@{
         Name='Main'; Id=1; State='Started'; ApplicationPool='MainPool'
-        Bindings=@{Collection=@(@{Protocol='https'; BindingInformation='SENSITIVE_SENTINEL'})}
+        Bindings=@{Collection=@(@{Protocol='https'; BindingInformation='*:443:main.example.test'})}
         PhysicalPath='SENSITIVE_SENTINEL'
     }
 }
 function Get-ChildItem {
     param($Path)
     if ($Path -ne 'IIS:\AppPools') { throw 'Unexpected provider path' }
+    if ($env:INVENTORY_TEST_FAILURE -eq 'iis-query') { throw 'SENSITIVE_SENTINEL: query failed' }
     [pscustomobject]@{ Name='MainPool'; State='Started'; ManagedRuntimeVersion='v4.0'; ManagedPipelineMode='Integrated'; AutoStart=$true; ProcessModel='SENSITIVE_SENTINEL' }
 }
 function Get-NetTCPConnection {
@@ -71,7 +83,7 @@ function Get-WinEvent {
         $record = New-Object System.Management.Automation.ErrorRecord($exception, 'NoMatchingEventsFound', 'ObjectNotFound', $null)
         throw $record
     }
-    if ($env:INVENTORY_TEST_FAILURE -eq 'events') { throw 'Access denied' }
+    if ($env:INVENTORY_TEST_FAILURE -eq 'events') { throw [System.UnauthorizedAccessException]::new('SENSITIVE_SENTINEL') }
     foreach ($id in 3..1 | Select-Object -First $MaxEvents) {
         [pscustomobject]@{ RecordId=$id; Id=100; ProviderName='TestProvider'; Level=2; TimeCreated=[datetime]'2026-01-01Z'; Message='SENSITIVE_SENTINEL'; Properties='SENSITIVE_SENTINEL' }
     }

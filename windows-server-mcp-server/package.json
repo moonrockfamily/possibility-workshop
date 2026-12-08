@@ -8,6 +8,7 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/src/index.js",
+    "export": "node dist/src/export-cli.js",
     "test": "npm run build && node --test dist/test/*.test.js"
   },
   "dependencies": {

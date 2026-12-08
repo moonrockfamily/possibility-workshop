@@ -96,3 +96,34 @@ test("MCP collection succeeds end to end through every mocked PowerShell query",
     await client.close();
   }
 });
+
+test("MCP reports categorized IIS and remoting errors without remote details", { skip: process.platform !== "win32" }, async () => {
+  for (const [failure, expected] of [
+    ["missing-iis-module", "IIS_MANAGEMENT_MODULE_MISSING"],
+    ["iis-import", "IIS_MODULE_IMPORT_FAILED"],
+    ["iis-access", "ACCESS_DENIED"],
+    ["iis-query", "REMOTE_COLLECTION_FAILED"],
+    ["remote", "REMOTING_FAILED"],
+  ]) {
+    const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [fileURLToPath(new URL("./fixture-server.js", import.meta.url))],
+      env: { ...env, INVENTORY_TEST_FAILURE: failure! },
+      stderr: "pipe",
+    });
+    transport.stderr?.on("data", () => {});
+    const client = new Client({ name: "inventory-error-test", version: "1.0.0" });
+    try {
+      await client.connect(transport);
+      const output = await client.callTool({ name: "windows_get_iis_app_pools", arguments: { target: "lab-web" } });
+      assert.equal(output.isError, true, failure);
+      const text = output.content.find(content => content.type === "text");
+      assert.ok(text && text.type === "text");
+      assert.ok(text.text.includes(expected!), text.text);
+      assert.ok(!text.text.includes("SENSITIVE_SENTINEL"), text.text);
+    } finally {
+      await client.close();
+    }
+  }
+});

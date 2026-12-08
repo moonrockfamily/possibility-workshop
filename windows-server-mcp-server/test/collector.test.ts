@@ -60,16 +60,44 @@ test("failures, oversized pages, invalid event filters and pre-cancellation do n
   await assert.rejects(large("services", { target: "lab-web", limit: 1 }, signal()), /page size/);
 });
 
-test("concurrency is bounded and slots are released after completion", async () => {
+test("concurrency is bounded and later calls wait for a released slot", async () => {
   const completions: Array<(page: Page) => void> = [];
   const collect = createCollector(config, () => new Promise(resolve => completions.push(resolve)));
   const first = collect("services", { target: "lab-web" }, signal());
   const second = collect("disks", { target: "lab-web" }, signal());
-  await assert.rejects(collect("system", { target: "lab-web" }, signal()), /already running/);
-  completions[0]!({ items: [], has_more: false });
-  completions[1]!({ items: [], has_more: false });
-  await Promise.all([first, second]);
   const third = collect("system", { target: "lab-web" }, signal());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(completions.length, 2);
+  completions[0]!({ items: [], has_more: false });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(completions.length, 3);
+  completions[1]!({ items: [], has_more: false });
   completions[2]!({ items: [], has_more: false });
-  await third;
+  await Promise.all([first, second, third]);
+});
+
+test("cancellation after a queued call acquires a slot does not leak capacity", async () => {
+  const completions: Array<(page: Page) => void> = [];
+  const collect = createCollector(config, () => new Promise(resolve => completions.push(resolve)));
+  const first = collect("services", { target: "lab-web" }, signal());
+  const second = collect("disks", { target: "lab-web" }, signal());
+  const controller = new AbortController();
+  const cancelled = collect("system", { target: "lab-web" }, controller.signal);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(completions.length, 2);
+
+  completions[0]!({ items: [], has_more: false });
+  queueMicrotask(() => controller.abort());
+  await first;
+  await assert.rejects(cancelled, /abort/i);
+  completions[1]!({ items: [], has_more: false });
+  await second;
+
+  const fourth = collect("system", { target: "lab-web" }, signal());
+  const fifth = collect("services", { target: "lab-web" }, signal());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(completions.length, 4);
+  completions[2]!({ items: [], has_more: false });
+  completions[3]!({ items: [], has_more: false });
+  await Promise.all([fourth, fifth]);
 });

@@ -7,7 +7,7 @@ const descriptions = {
   system: "OS version, boot time, CPU count and memory. One row; does not report instantaneous CPU utilization.",
   services: "Windows service names, state, startup mode and PID. Excludes accounts, executable paths and arguments.",
   scheduled_tasks: "Task names, paths, state, last/next run and last result. Excludes action commands, arguments and principals.",
-  iis_sites: "IIS sites, state, application pool and binding protocols. Excludes hostnames, file paths and configuration contents. Requires IIS WebAdministration.",
+  iis_sites: "IIS sites, state, application pool, protocols, binding information, IP addresses, ports and host names. Excludes file paths, certificates and configuration contents. Requires IIS WebAdministration.",
   iis_app_pools: "IIS application pool names, state, CLR version, pipeline mode and auto-start. Excludes identities and credentials. Requires IIS WebAdministration.",
   processes: "Process names, PIDs, working-set bytes and cumulative CPU seconds (not CPU percent). Excludes command lines, environment and owners.",
   disks: "Fixed-disk capacity and free bytes, filesystem and drive ID.",

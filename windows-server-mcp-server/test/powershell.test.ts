@@ -26,6 +26,40 @@ test("Windows PowerShell 5.1 executes all fixed queries with remoting mocked and
   }
 });
 
+test("PowerShell scheduled-task rows preserve null run timestamps", { skip: process.platform !== "win32" }, () => {
+  for (const [failure, nullField, presentField] of [
+    ["null-last-run", "LastRunUtc", "NextRunUtc"],
+    ["null-next-run", "NextRunUtc", "LastRunUtc"],
+  ]) {
+    const result = run("scheduled_tasks", {}, failure);
+    assert.equal(result.status, 0, result.stderr);
+    const page = pageSchema.parse(JSON.parse(result.stdout));
+    const task = page.items[0];
+    assert.ok(task);
+    assert.equal(task[nullField!], null);
+    assert.equal(typeof task[presentField!], "string");
+  }
+});
+
+test("PowerShell IIS site rows expose bindings, host names, IP addresses and ports", { skip: process.platform !== "win32" }, () => {
+  const result = run("iis_sites");
+  assert.equal(result.status, 0, result.stderr);
+  const page = pageSchema.parse(JSON.parse(result.stdout));
+  assert.deepEqual(page.items[0], {
+    Name: "Main",
+    Id: 1,
+    State: "Started",
+    ApplicationPool: "MainPool",
+    Protocols: "https",
+    BindingInformation: "*:443:main.example.test",
+    Bindings: "https|*|443|main.example.test",
+    HostNames: "main.example.test",
+    IPAddresses: "*",
+    Ports: "443",
+  });
+  assert.ok(!result.stdout.includes("SENSITIVE_SENTINEL"));
+});
+
 test("PowerShell pagination, empty event logs and failure responses", { skip: process.platform !== "win32" }, () => {
   const second = run("services", { offset: 2 });
   assert.equal(second.status, 0, second.stderr);
@@ -38,14 +72,18 @@ test("PowerShell pagination, empty event logs and failure responses", { skip: pr
   assert.deepEqual(JSON.parse(empty.stdout), { items: [], has_more: false });
   for (const [operation, failure, diagnostic] of [
     ["events", "events", "ACCESS_DENIED"],
-    ["iis_sites", "iis", "IIS_ROLE_UNAVAILABLE"],
-    ["iis_app_pools", "iis", "IIS_ROLE_UNAVAILABLE"],
-    ["system", "remote", "REMOTE_COLLECTION_FAILED"],
+    ["iis_sites", "missing-iis-module", "IIS_MANAGEMENT_MODULE_MISSING"],
+    ["iis_app_pools", "missing-iis-module", "IIS_MANAGEMENT_MODULE_MISSING"],
+    ["iis_sites", "iis-import", "IIS_MODULE_IMPORT_FAILED"],
+    ["iis_app_pools", "iis-access", "ACCESS_DENIED"],
+    ["iis_app_pools", "iis-query", "REMOTE_COLLECTION_FAILED"],
+    ["system", "remote", "REMOTING_FAILED"],
   ]) {
     const result = run(operation!, {}, failure);
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
     assert.match(result.stderr, new RegExp(`INVENTORY_ERROR=${diagnostic}`));
+    assert.ok(!result.stderr.includes("SENSITIVE_SENTINEL"));
   }
 });
 
