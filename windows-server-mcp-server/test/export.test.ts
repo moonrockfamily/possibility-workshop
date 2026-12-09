@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { exportInventory } from "../src/export.js";
 import { configSchema } from "../src/config.js";
-import type { Request } from "../src/collector.js";
+import { operations, type Request } from "../src/collector.js";
 
 const config = configSchema.parse({ targets: [
   { id: "lab-a", computerName: "a.example.test" },
@@ -24,10 +24,13 @@ test("export collects every target/category, follows pages and keeps event logs 
     return { items: [{ Name: request.computerName }], has_more: request.operation === "services" && request.offset === 0 };
   });
   assert.equal(report.complete, true);
-  assert.equal(report.collections.length, 22);
+  assert.equal(report.collections.length, config.targets.length * (operations.length + 1));
   assert.deepEqual(report.scope.event_logs, ["System", "Application"]);
   for (const target of config.targets) {
-    assert.equal(report.collections.filter(c => c.target === target.id).length, 11);
+    assert.equal(report.collections.filter(c => c.target === target.id).length, operations.length + 1);
+    for (const operation of operations) {
+      assert.ok(report.collections.some(c => c.target === target.id && c.operation === operation), operation);
+    }
     const services = report.collections.find(c => c.target === target.id && c.operation === "services")!;
     assert.deepEqual(services.pages.map(p => p.offset), [0, 200]);
     for (const log of ["System", "Application"]) {
@@ -63,6 +66,69 @@ test("export preserves partial data on failure, reports caps and continues other
     assert.equal(connections.pages.at(-1)!.pagination_limited, true);
     assert.equal(connections.next_offset, null);
     assert.equal(collections.find(c => c.log_name === "Application")!.status, "complete");
+  }
+});
+
+test("new diagnostics are included by default and provider failures make the export incomplete", async () => {
+  const report = await exportInventory(config, 24, async request => {
+    if (request.operation === "iis_workers") throw new Error("IIS provider unavailable.");
+    if (request.operation === "update_history" && request.offset > 0) throw new Error("History unavailable.");
+    return {
+      items: [{ Name: request.operation }],
+      has_more: request.operation === "update_history",
+    };
+  });
+  assert.equal(report.complete, false);
+  for (const target of config.targets) {
+    const workers = report.collections.find(c => c.target === target.id && c.operation === "iis_workers")!;
+    const history = report.collections.find(c => c.target === target.id && c.operation === "update_history")!;
+    const apps = report.collections.find(c => c.target === target.id && c.operation === "iis_applications")!;
+    assert.equal(workers.status, "error");
+    assert.equal(workers.error, "IIS provider unavailable.");
+    assert.equal(history.status, "error");
+    assert.equal(history.count, 1);
+    assert.equal(history.next_offset, 200);
+    assert.equal(apps.status, "complete");
+  }
+});
+
+test("per-item provider failures preserve all pages and do not look like a complete export", async () => {
+  const report = await exportInventory(config, 24, async request => {
+    if (request.operation !== "security_posture") return { items: [], has_more: false };
+    if (request.computerName === "b.example.test") {
+      return { items: [{ Status: "no_products_reported" }, { Status: "default_unknown" }], has_more: false };
+    }
+    return request.offset === 0
+      ? { items: [{ Status: "provider_unavailable" }], has_more: true }
+      : { items: [{ Status: "observed" }], has_more: false };
+  });
+  assert.equal(report.complete, false);
+  const partial = report.collections.find(c => c.target === "lab-a" && c.operation === "security_posture")!;
+  assert.equal(partial.status, "error");
+  assert.match(partial.error!, /requested evidence was unavailable/);
+  assert.deepEqual(partial.items.map(item => item.Status), ["provider_unavailable", "observed"]);
+  assert.equal(partial.pages.length, 2);
+  const empty = report.collections.find(c => c.target === "lab-b" && c.operation === "security_posture")!;
+  assert.equal(empty.status, "complete");
+});
+
+test("redacted software names and inaccessible signatures mark their collections incomplete", async () => {
+  const report = await exportInventory(config, 24, async request => {
+    if (request.operation === "installed_software") {
+      return { items: [{ Name: null, NameStatus: "redacted_unsafe_name" }], has_more: false };
+    }
+    if (request.operation === "process_details") {
+      return { items: [{ MetadataStatus: "local_version_resource_unverified", SignatureStatus: "signature_unavailable" }], has_more: false };
+    }
+    return { items: [], has_more: false };
+  });
+  assert.equal(report.complete, false);
+  for (const target of config.targets) {
+    for (const operation of ["installed_software", "process_details"] as const) {
+      const collection = report.collections.find(c => c.target === target.id && c.operation === operation)!;
+      assert.equal(collection.status, "error");
+      assert.equal(collection.items.length, 1);
+    }
   }
 });
 

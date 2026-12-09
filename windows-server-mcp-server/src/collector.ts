@@ -7,6 +7,10 @@ import type { Config } from "./config.js";
 export const operations = [
   "system", "services", "scheduled_tasks", "iis_sites", "iis_app_pools",
   "processes", "disks", "network_adapters", "tcp_connections", "events",
+  "iis_workers", "iis_applications", "installed_software", "runtimes",
+  "windows_updates", "update_history", "restart_pending", "service_details",
+  "service_dependencies", "task_actions", "process_details", "listener_ownership",
+  "memory_health", "windows_features", "security_posture", "iis_security", "iis_certificates",
 ] as const;
 export type Operation = typeof operations[number];
 export const querySchema = z.strictObject({

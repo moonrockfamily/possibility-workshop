@@ -37,6 +37,11 @@ test("real stdio MCP lists schemas and targets and rejects unapproved input with
     assert.equal(invalid.isError, true);
     const injected = await client.callTool({ name: "windows_get_system", arguments: { target: "lab-web", command: "whoami" } });
     assert.equal(injected.isError, true);
+    const unsafe = await client.callTool({
+      name: "windows_get_task_actions",
+      arguments: { target: "lab-web", include_arguments: true },
+    });
+    assert.equal(unsafe.isError, true);
   } finally {
     await client.close();
     await rm(directory, { recursive: true });

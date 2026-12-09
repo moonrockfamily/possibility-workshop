@@ -17,6 +17,27 @@ type Collection = {
   count: number;
 };
 
+function hasUnavailableEvidence(operation: Operation, item: Result["items"][number]): boolean {
+  if (operation === "security_posture") {
+    return ["provider_unavailable", "provider_unavailable_or_error", "access_denied", "unknown", "invalid_type"]
+      .some(status => item.Status === status);
+  }
+  if (operation === "iis_security") return item.Status === "unknown";
+  if (operation === "iis_certificates") return item.Status === "unsupported_binding" || item.Status === "certificate_not_found";
+  if (operation === "service_dependencies") return item.Status === "reference_unavailable";
+  if (operation === "installed_software") return item.NameStatus === "redacted_unsafe_name";
+  if (operation === "process_details") {
+    return ["path_unavailable", "access_denied", "unavailable", "non_fixed_drive", "reparse_point", "unsafe_path"]
+      .some(status => item.MetadataStatus === status)
+      || ["signature_unavailable", "embedded_signer_certificate_unavailable", "unsupported_embedded_signature"]
+        .some(status => item.SignatureStatus === status);
+  }
+  if (operation === "service_details" || operation === "task_actions" || operation === "iis_applications") {
+    return item.PathStatus === "unsafe_or_ambiguous";
+  }
+  return false;
+}
+
 export async function exportInventory(config: Config, hours = 24, executor?: Executor) {
   eventQuerySchema.shape.hours.parse(hours);
   const startedAt = new Date().toISOString();
@@ -47,9 +68,13 @@ export async function exportInventory(config: Config, hours = 24, executor?: Exe
                 records.add(item.RecordId);
               }
               collection.items.push(item);
+              if (hasUnavailableEvidence(operation, item)) {
+                collection.status = "error";
+                collection.error = "Some requested evidence was unavailable; inspect per-item status.";
+              }
             }
             collection.next_offset = result.next_offset;
-            if (result.pagination_limited) collection.status = "truncated";
+            if (result.pagination_limited && collection.status !== "error") collection.status = "truncated";
           }
         } catch (error: unknown) {
           collection.status = "error";
@@ -74,7 +99,10 @@ export async function exportInventory(config: Config, hours = 24, executor?: Exe
       "Live pages are not an atomic snapshot; rows may shift between requests.",
       "Each event page uses a rolling lookback, not a fixed time window. Complete means pagination finished, not a guaranteed gap-free snapshot.",
       "Events are deduplicated by RecordId within each target/log.",
-      "Only the collector's exposed fields are included; secrets, event messages and the Security log are excluded.",
+      "Only fixed collector fields are included; command arguments, secrets, event messages and the Security log are excluded.",
+      "Some collections include sensitive operational metadata, including accounts, user SIDs, application and executable paths, certificates, and network information.",
+      "Installed software and update sources may be incomplete; update history is not proof that an update remains installed or that a vulnerability is fixed.",
+      "Process, service, IIS and network correlations are non-atomic and cannot alone establish application ownership, health or external reachability.",
     ],
     collections,
   };

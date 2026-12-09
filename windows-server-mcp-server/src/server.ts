@@ -14,6 +14,23 @@ const descriptions = {
   network_adapters: "NIC descriptions, addresses, gateways, DNS servers and DHCP state. IP-enabled adapters only.",
   tcp_connections: "Current TCP endpoints, state and owning PID; correlate with windows_get_processes. Excludes UDP.",
   events: "System or Application event metadata from a bounded lookback, newest first. Excludes messages, event data and the Security log.",
+  iis_workers: "IIS worker process IDs and application pool associations. Requires IIS management providers.",
+  iis_applications: "IIS application, site, virtual path, physical path and pool associations. Requires IIS WebAdministration.",
+  installed_software: "Machine and loaded-user installed software metadata with source scope; excludes uninstall commands. May include user SIDs.",
+  runtimes: "Locally registered runtime version evidence; incomplete for portable or unregistered runtimes.",
+  windows_updates: "Locally reported installed Windows update metadata; not a complete patch or CVE assessment.",
+  update_history: "Bounded local Windows Update history metadata, including outcomes; history is not proof of current installation.",
+  restart_pending: "Selected locally observed pending-restart indicators; unknown or unavailable sources are not proof that no restart is needed.",
+  service_details: "Windows service identity and safely separated executable path metadata; excludes command arguments.",
+  service_dependencies: "Windows-declared service dependency relationships; not proof of current runtime dependency health.",
+  task_actions: "Scheduled task identity and safely separated action executable path metadata; excludes action arguments.",
+  process_details: "Process executable path and locally available file version and publisher metadata; excludes command lines and environment.",
+  listener_ownership: "TCP listener endpoints and process/service ownership evidence; a PID or HTTP.sys listener does not prove external exposure or application ownership.",
+  memory_health: "Point-in-time memory capacity and availability evidence; no CPU utilization sampling.",
+  windows_features: "Windows role and feature installation metadata; requires an available compatible Windows feature provider.",
+  security_posture: "Curated local firewall, antivirus, TLS and HTTP configuration evidence; configured values may not establish effective runtime behavior.",
+  iis_security: "Curated IIS authentication and security settings at reported configuration scope; does not return configuration contents or credentials.",
+  iis_certificates: "IIS-bound certificate identifiers and public metadata; excludes certificate contents and private keys.",
 } as const;
 
 export function createServer(config: Config, executor?: Executor): McpServer {

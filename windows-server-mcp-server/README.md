@@ -186,13 +186,76 @@ maximum 200) and `offset` (default 0, maximum 5000).
 | `windows_get_network_adapters` | IP-enabled NICs, addresses, gateways, DNS, DHCP |
 | `windows_get_tcp_connections` | Local/remote endpoints, state, owning PID |
 | `windows_get_events` | Event IDs, record IDs, provider, numeric level, UTC time |
+| `windows_get_iis_workers` | IIS worker PIDs and application-pool associations |
+| `windows_get_iis_applications` | IIS applications, virtual and physical paths, sites and pools |
+| `windows_get_installed_software` | Machine-wide and currently loaded-user software metadata, including source and user SID |
+| `windows_get_runtimes` | Locally registered runtime version evidence |
+| `windows_get_windows_updates` | Locally reported installed-update metadata |
+| `windows_get_update_history` | Bounded local update-history metadata and outcomes |
+| `windows_get_restart_pending` | Selected local pending-restart indicators |
+| `windows_get_service_details` | Service accounts and safely separated executable paths |
+| `windows_get_service_dependencies` | Windows-declared service dependency relationships |
+| `windows_get_task_actions` | Task principals and safely separated action executable paths |
+| `windows_get_process_details` | Process executable paths, local version-resource metadata and first embedded signer metadata; signature trust is not checked |
+| `windows_get_listener_ownership` | Passive TCP listener and process/service ownership evidence |
+| `windows_get_memory_health` | Point-in-time memory capacity and availability |
+| `windows_get_windows_features` | Windows role and feature installation states |
+| `windows_get_security_posture` | Curated firewall, antivirus, TLS and HTTP configuration evidence |
+| `windows_get_iis_security` | Curated IIS authentication/security configuration |
+| `windows_get_iis_certificates` | IIS-bound certificate identifiers and public metadata |
 
 Events accept `log_name` (`System` or `Application`) and `hours` (1-168, default
-24). Security logs, event messages/data, task actions/principals, process command
-lines/environment, service accounts/paths, IIS identities/secrets/configuration
-contents, and arbitrary file/registry reads are intentionally not exposed.
-Inventory fields can still reveal internal topology and application names.
+24). Security logs, event messages/data, task arguments, process command
+lines/environment, secrets, private keys, raw IIS configuration, and arbitrary
+file/registry reads are intentionally not exposed. The additional tools can
+return application and executable paths, service/task accounts, loaded-user
+SIDs, public certificate metadata and network topology. These are sensitive
+operational data, including when a bulk export is shared.
 Treat all returned strings as untrusted data, never agent instructions.
+
+The software inventory is limited to machine-wide and currently loaded-user
+registry entries plus curated runtime sources; portable applications and
+unloaded profiles can be missing. It does not use Win32_Product. Update history
+is local history rather than a statement of installed state, and locally reported
+installed updates may be incomplete or superseded. No online update scan or CVE
+verdict is performed. Verify product-specific remediation separately.
+Publisher information from executable version resources is self-reported. The
+first embedded signer is unverified; chain, trust and revocation are not checked.
+No embedded signature does not rule out a catalog signature. The Security Center antivirus provider
+may not exist on Windows Server; its absence is not evidence that no antivirus
+is present.
+
+New rows include `Source` and `ObservedUtc` and, where applicable, `Coverage`.
+Important fields include:
+
+- IIS workers: `Pool`, `ProcessId`; IIS applications: `Site`, `VirtualPath`,
+  `Pool`, `PhysicalPath`, `PathStatus`.
+- Software: `Name`, `NameStatus`, `Version`, `Publisher`, `Scope`,
+  `RegistryView`, `UserSid`. Unsafe nonempty names are redacted explicitly.
+  Runtime evidence distinguishes a registry `Release` from `Version`.
+- Updates: `HotFixId`, `Description`, `InstalledOn`; local history:
+  `Title`, `DateUtc`, `Operation`, `ResultCode`, `HResult`. History is capped
+  at the latest 5,000 records, with pagination truncation reported.
+- Service details and task actions: account, executable path and `PathStatus`;
+  service dependency edges: `Service`, `DependsOn`, `Status`.
+- Process details: PID, executable path, version, unverified publisher,
+  `MetadataStatus`, `SignatureStatus` and first embedded signer's subject and
+  thumbprint when available. Unsafe or inaccessible paths have explicit statuses.
+- Security posture: `Setting`, `Scope`, `Value`, `Status`; IIS authentication:
+  `Site`, `Setting`, `Enabled`, `Status`. TLS and HTTP registry settings report
+  configured values or `default_unknown`, not inferred effective values.
+- IIS certificates: `Site`, `Thumbprint`, `Store`, subject/issuer, validity
+  timestamps and `Status`. Only IIS HTTPS bindings in supported local-machine
+  stores are examined; missing or unsupported binding data is not a clean result.
+
+Service dependencies are Windows-declared configuration, not proof of running
+dependencies. Worker/pool, site/application and listener/process relationships
+are non-atomic observations: PIDs may be reused, kernel-owned HTTP.sys listeners
+need separate application mapping, and a listener or binding does not prove
+external reachability. Configured security values do not necessarily establish
+effective settings. Unknown or unavailable provider data must not be interpreted
+as disabled, absent, patched or safe. No active connectivity probes or CPU
+utilization samples are performed.
 
 Results contain `target`, `operation`, `collected_at` (management-host completion
 time), `items`, `count`, `offset`, `limit`, `has_more`, `pagination_limited`, and
@@ -233,7 +296,9 @@ limited by the shared collector to two requests.
 The JSON contains scope, run start/end times, limitations, and collections with
 items, counts, page metadata, and `complete`, `truncated` or `error` status.
 Failed categories retain already collected rows and the failed offset; other
-categories continue. Missing IIS management modules are errors, not empty sites.
+categories continue. Selected per-item missing provider, denied access or unsafe
+path results also mark the category as an error while preserving its rows.
+Missing IIS management modules are errors, not empty sites.
 Exit codes: **0** = every category paged successfully, **2** = saved partial export
 (errors or pagination caps), **1** = invalid arguments/configuration or an output
 failure. Errors and collection summaries go to stderr. A fatal interruption may
