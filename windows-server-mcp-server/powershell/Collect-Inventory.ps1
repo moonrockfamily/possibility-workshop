@@ -29,8 +29,15 @@ try {
         $InformationPreference = 'SilentlyContinue'
         function Get-FailureCode($ErrorRecord, $Default) {
             if ($ErrorRecord.CategoryInfo.Category -in @('PermissionDenied', 'SecurityError') -or
-                $ErrorRecord.Exception -is [System.UnauthorizedAccessException]) {
+                $ErrorRecord.Exception -is [System.UnauthorizedAccessException] -or
+                ($ErrorRecord.Exception -is [Microsoft.Management.Infrastructure.CimException] -and
+                    [string]$ErrorRecord.Exception.NativeErrorCode -eq 'AccessDenied')) {
                 return 'ACCESS_DENIED'
+            }
+            if ($Operation -eq 'iis_workers' -and
+                $ErrorRecord.Exception -is [Microsoft.Management.Infrastructure.CimException] -and
+                [string]$ErrorRecord.Exception.NativeErrorCode -in @('InvalidNamespace', 'InvalidClass')) {
+                return 'IIS_WORKER_PROVIDER_MISSING'
             }
             return $Default
         }
@@ -45,11 +52,17 @@ try {
         function Safe-Path($Value, [bool]$Executable, [bool]$Command) {
             if ($null -eq $Value) { return $null }
             $s = [string]$Value
+            if ($s -match '^(?<quote>"?)(?<variable>%SystemRoot%|%WinDir%|%SystemDrive%)(?<rest>\\.*)$') {
+                $root = if ($Matches.variable -ieq '%SystemDrive%') { $env:SystemDrive } else { $env:SystemRoot }
+                if (-not $root) { return $null }
+                $s = $Matches.quote + $root.TrimEnd('\') + $Matches.rest
+            }
             if ($Command) {
                 if ($s -match '^"([^"]+\.exe)"(?:\s+.*)?$') { $s = $Matches[1] }
                 elseif ($s -match '^([A-Za-z]:\\[^\s"]+\.exe)(?:\s+.*)?$') { $s = $Matches[1] }
                 else { return $null }
             }
+            elseif ($Executable -and $s -match '^"([^"]+\.exe)"$') { $s = $Matches[1] }
             if ($s.Length -gt 260 -or $s -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\-\\()]+$' -or
                 $s -match '\\\.\.?\\|\\\.\.?$') { return $null }
             if ($Executable -and $s -notmatch '(?i)\.exe$') { return $null }
@@ -404,8 +417,15 @@ try {
                     Get-ScheduledTask | Sort-Object TaskPath, TaskName | ForEach-Object {
                         $task = $_
                         foreach ($action in @($task.Actions)) {
+                            $actionType = if ($null -eq $action) { 'not_provided' }
+                                elseif ($action.CimClass.CimClassName -eq 'MSFT_TaskComHandlerAction') { 'com_handler' }
+                                elseif ($action.PSObject.Properties.Name -contains 'Execute') { 'exec' }
+                                else { 'unsupported' }
                             $path = Safe-Path $action.Execute $true $false
-                            [pscustomobject]@{ Name=(Safe-Text $task.TaskName); TaskPath=(Safe-Text $task.TaskPath); Account=(Safe-Text $task.Principal.UserId); ExecutablePath=$path; PathStatus=(Path-Reason $action.Execute $path); Source='ScheduledTasks'; Coverage='actions_without_arguments' }
+                            $pathStatus = if ($actionType -eq 'com_handler') { 'not_applicable' }
+                                elseif ($actionType -eq 'unsupported') { 'unsupported_action' }
+                                else { Path-Reason $action.Execute $path }
+                            [pscustomobject]@{ Name=(Safe-Text $task.TaskName); TaskPath=(Safe-Text $task.TaskPath); Account=(Safe-Text $task.Principal.UserId); ActionType=$actionType; ExecutablePath=$path; PathStatus=$pathStatus; Source='ScheduledTasks'; Coverage='actions_without_arguments' }
                         }
                     }
                 }
@@ -503,8 +523,12 @@ try {
                 'iis_security' {
                     foreach ($site in @(Get-Website | Sort-Object Name)) {
                         foreach ($auth in @('anonymousAuthentication','basicAuthentication','windowsAuthentication','digestAuthentication')) {
-                            $value = Get-WebConfigurationProperty -PSPath 'IIS:\' -Location $site.Name -Filter "system.webServer/security/authentication/$auth" -Name enabled -ErrorAction Stop
-                            [pscustomobject]@{ Site=(Safe-Text $site.Name); Setting=$auth; Enabled=$(if ($value.Value -is [bool]) {$value.Value} else {$null}); Status=$(if ($value.Value -is [bool]) {'effective_at_site'} else {'unknown'}); Source='IIS configuration'; Coverage='site_scope_not_application_override' }
+                            try {
+                                $value = Get-WebConfigurationProperty -PSPath 'IIS:\' -Location $site.Name -Filter "system.webServer/security/authentication/$auth" -Name enabled -ErrorAction Stop
+                                [pscustomobject]@{ Site=(Safe-Text $site.Name); Setting=$auth; Enabled=$(if ($value.Value -is [bool]) {$value.Value} else {$null}); Status=$(if ($value.Value -is [bool]) {'effective_at_site'} else {'unknown'}); Source='IIS configuration'; Coverage='site_scope_not_application_override' }
+                            } catch {
+                                [pscustomobject]@{ Site=(Safe-Text $site.Name); Setting=$auth; Enabled=$null; Status=$(if ((Get-FailureCode $_ 'UNAVAILABLE') -eq 'ACCESS_DENIED') {'access_denied'} else {'unavailable'}); Source='IIS configuration'; Coverage='site_scope_not_application_override' }
+                            }
                         }
                     }
                 }
@@ -568,7 +592,7 @@ try {
         -SessionOption $options -ScriptBlock $query `
         -ArgumentList $request.operation, $request.offset, $request.limit, $request.logName, $request.hours `
         -ErrorAction Stop
-    if ([string]$json -cmatch '^\s*\{"error_code":"(IIS_MANAGEMENT_MODULE_MISSING|IIS_MODULE_IMPORT_FAILED|ACCESS_DENIED|REMOTE_COLLECTION_FAILED)"\}\s*$') {
+    if ([string]$json -cmatch '^\s*\{"error_code":"(IIS_MANAGEMENT_MODULE_MISSING|IIS_MODULE_IMPORT_FAILED|IIS_WORKER_PROVIDER_MISSING|ACCESS_DENIED|REMOTE_COLLECTION_FAILED)"\}\s*$') {
         [Console]::Error.WriteLine("INVENTORY_ERROR=$($Matches[1])")
         exit 1
     }

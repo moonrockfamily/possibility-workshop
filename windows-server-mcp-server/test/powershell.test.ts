@@ -98,6 +98,35 @@ test("listeners without a matching service are still returned", { skip: process.
   assert.equal(row?.Service, null);
 });
 
+test("task action paths expand only approved variables and identify non-executable actions", { skip: process.platform !== "win32" }, () => {
+  const result = run("task_actions", { limit: 20 }, "action-types");
+  assert.equal(result.status, 0, result.stderr);
+  const rows = pageSchema.parse(JSON.parse(result.stdout)).items;
+  assert.equal(rows[0]?.ExecutablePath, `${process.env.SystemRoot}\\System32\\job.exe`);
+  assert.equal(rows[1]?.ExecutablePath, `${process.env.SystemRoot}\\System32\\job.exe`);
+  assert.equal(rows[2]?.ExecutablePath, null);
+  assert.equal(rows[2]?.PathStatus, "unsafe_or_ambiguous");
+  assert.equal(rows[3]?.ActionType, "com_handler");
+  assert.equal(rows[3]?.PathStatus, "not_applicable");
+  assert.equal(rows[4]?.ActionType, "unsupported");
+  assert.equal(rows[4]?.PathStatus, "unsupported_action");
+  assert.ok(!result.stdout.includes("SENSITIVE_SENTINEL"));
+  const iis = run("iis_applications", { limit: 20 }, "iis-variable-path");
+  assert.equal(iis.status, 0, iis.stderr);
+  const root = pageSchema.parse(JSON.parse(iis.stdout)).items.find(row => row.VirtualPath === "/");
+  assert.equal(root?.PhysicalPath, `${process.env.SystemDrive}\\Sites\\Main`);
+  assert.equal(root?.PathStatus, "available");
+});
+
+test("IIS authentication failures retain other site results without leaking errors", { skip: process.platform !== "win32" }, () => {
+  const result = run("iis_security", { limit: 20 }, "iis-security-partial");
+  assert.equal(result.status, 0, result.stderr);
+  const rows = pageSchema.parse(JSON.parse(result.stdout)).items;
+  assert.equal(rows.filter(row => row.Site === "Main" && row.Status === "effective_at_site").length, 4);
+  assert.equal(rows.filter(row => row.Site === "Unavailable" && row.Status === "unavailable").length, 4);
+  assert.ok(!result.stdout.includes("SENSITIVE_SENTINEL"));
+});
+
 test("runtime release is not a version and unsafe software names are retained as redacted", { skip: process.platform !== "win32" }, () => {
   const runtimes = run("runtimes");
   assert.equal(runtimes.status, 0, runtimes.stderr);
@@ -175,6 +204,8 @@ test("new providers fail closed without leaking provider exceptions", { skip: pr
     ["iis_applications", "missing-iis-module", "IIS_MANAGEMENT_MODULE_MISSING"],
     ["iis_security", "iis-import", "IIS_MODULE_IMPORT_FAILED"],
     ["iis_workers", "provider", "REMOTE_COLLECTION_FAILED"],
+    ["iis_workers", "worker-missing", "IIS_WORKER_PROVIDER_MISSING"],
+    ["iis_workers", "worker-denied", "ACCESS_DENIED"],
   ]) {
     const result = run(operation!, {}, failure);
     assert.equal(result.status, 1);

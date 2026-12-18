@@ -22,7 +22,7 @@ async function main() {
     for (const collection of report.collections) {
       console.error(JSON.stringify({
         target: collection.target, operation: collection.operation, log_name: collection.log_name,
-        status: collection.status, count: collection.count, error: collection.error,
+        status: collection.status, count: collection.count, error: collection.error, warnings: collection.warnings,
       }));
     }
     console.error(`Inventory saved to ${values.output}`);

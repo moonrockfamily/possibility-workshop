@@ -104,8 +104,9 @@ test("per-item provider failures preserve all pages and do not look like a compl
   });
   assert.equal(report.complete, false);
   const partial = report.collections.find(c => c.target === "lab-a" && c.operation === "security_posture")!;
-  assert.equal(partial.status, "error");
-  assert.match(partial.error!, /requested evidence was unavailable/);
+  assert.equal(partial.status, "partial");
+  assert.equal(partial.error, null);
+  assert.match(partial.warnings[0]!, /requested evidence was unavailable/);
   assert.deepEqual(partial.items.map(item => item.Status), ["provider_unavailable", "observed"]);
   assert.equal(partial.pages.length, 2);
   const empty = report.collections.find(c => c.target === "lab-b" && c.operation === "security_posture")!;
@@ -126,10 +127,28 @@ test("redacted software names and inaccessible signatures mark their collections
   for (const target of config.targets) {
     for (const operation of ["installed_software", "process_details"] as const) {
       const collection = report.collections.find(c => c.target === target.id && c.operation === operation)!;
-      assert.equal(collection.status, "error");
+      assert.equal(collection.status, "partial");
       assert.equal(collection.items.length, 1);
+      assert.equal(collection.warnings.length, 1);
     }
   }
+});
+
+test("partial evidence warnings survive a later pagination cap or query failure", async () => {
+  const report = await exportInventory(config, 24, async request => {
+    if (request.operation !== "iis_security") return { items: [], has_more: false };
+    if (request.computerName === "b.example.test" && request.offset > 0) throw new Error("Page failed");
+    return { items: [{ Status: "unavailable" }], has_more: true };
+  });
+  const capped = report.collections.find(c => c.target === "lab-a" && c.operation === "iis_security")!;
+  const failed = report.collections.find(c => c.target === "lab-b" && c.operation === "iis_security")!;
+  assert.equal(capped.status, "truncated");
+  assert.equal(capped.warnings.length, 1);
+  assert.equal(failed.status, "error");
+  assert.equal(failed.error, "Page failed");
+  assert.equal(failed.warnings.length, 1);
+  assert.equal(report.schema_version, 2);
+  assert.equal(report.complete, false);
 });
 
 test("invalid lookbacks dispatch nothing", async () => {

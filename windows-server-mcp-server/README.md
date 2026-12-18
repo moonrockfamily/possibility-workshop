@@ -237,7 +237,10 @@ Important fields include:
   `Title`, `DateUtc`, `Operation`, `ResultCode`, `HResult`. History is capped
   at the latest 5,000 records, with pagination truncation reported.
 - Service details and task actions: account, executable path and `PathStatus`;
-  service dependency edges: `Service`, `DependsOn`, `Status`.
+  task `ActionType` distinguishes executable and COM-handler actions. Only
+  `SystemRoot`, `WinDir` and `SystemDrive` path variables are expanded, followed
+  by the same path validation. Command arguments and ambiguous paths remain excluded.
+  Service dependency edges: `Service`, `DependsOn`, `Status`.
 - Process details: PID, executable path, version, unverified publisher,
   `MetadataStatus`, `SignatureStatus` and first embedded signer's subject and
   thumbprint when available. Unsafe or inaccessible paths have explicit statuses.
@@ -294,13 +297,17 @@ are deduplicated within each target/log by record ID. Collection concurrency is
 limited by the shared collector to two requests.
 
 The JSON contains scope, run start/end times, limitations, and collections with
-items, counts, page metadata, and `complete`, `truncated` or `error` status.
-Failed categories retain already collected rows and the failed offset; other
-categories continue. Selected per-item missing provider, denied access or unsafe
-path results also mark the category as an error while preserving its rows.
+items, counts, page metadata, and `complete`, `partial`, `truncated` or `error`
+status. Schema version 2 adds `partial` and a collection `warnings` array;
+consumers must handle the new status. A `partial` collection has finished paging
+but includes unavailable per-item evidence. Pagination caps take precedence as
+`truncated`, and query failures take precedence as `error`; warnings remain
+available in both cases. Failed categories retain already collected rows and the
+failed offset; other categories continue. IIS authentication failures are
+reported per site and setting so other results remain available.
 Missing IIS management modules are errors, not empty sites.
-Exit codes: **0** = every category paged successfully, **2** = saved partial export
-(errors or pagination caps), **1** = invalid arguments/configuration or an output
+Exit codes: **0** = every category is complete, **2** = saved incomplete export
+(partial evidence, errors or pagination caps), **1** = invalid arguments/configuration or an output
 failure. Errors and collection summaries go to stderr. A fatal interruption may
 leave an empty or incomplete output file; use a new filename when retrying.
 

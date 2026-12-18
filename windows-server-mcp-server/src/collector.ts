@@ -57,6 +57,7 @@ const collectionErrorMessages: Record<string, string> = {
   ACCESS_DENIED: "The current Windows identity may lack permission to open the WinRM session or query this inventory. Ask an administrator to verify narrowly scoped access.",
   IIS_MANAGEMENT_MODULE_MISSING: "The WebAdministration PowerShell module is not available on the target. Ask an administrator to verify the IIS management scripting tools and module path; this does not establish whether IIS is installed.",
   IIS_MODULE_IMPORT_FAILED: "The WebAdministration module was found but could not be imported on the target. Check the target's PowerShell logs and module installation.",
+  IIS_WORKER_PROVIDER_MISSING: "The IIS worker WMI namespace or class is unavailable on the target. Verify the IIS management provider and its permissions; this does not establish whether IIS or workers are present.",
   INVALID_REQUEST: "The PowerShell collector rejected the inventory request. Check the target configuration and query parameters.",
   LOCAL_SETUP_FAILED: "The management host could not prepare the PowerShell remoting session. Check its PowerShell and WinRM configuration.",
   REMOTE_COLLECTION_FAILED: "The remote query failed without a recognized safe category. Check the target's Windows and PowerShell logs.",

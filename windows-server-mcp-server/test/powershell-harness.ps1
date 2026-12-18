@@ -12,6 +12,13 @@ function Invoke-Command {
 function Get-CimInstance {
     param($ClassName, $Filter, $Namespace, $ErrorAction)
     if ($env:INVENTORY_TEST_FAILURE -eq 'provider') { throw 'SENSITIVE_SENTINEL: provider failed' }
+    if ($ClassName -eq 'WorkerProcess' -and $env:INVENTORY_TEST_FAILURE -in @('worker-missing', 'worker-denied')) {
+        $exception = [Microsoft.Management.Infrastructure.CimException]::new('SENSITIVE_SENTINEL')
+        $native = if ($env:INVENTORY_TEST_FAILURE -eq 'worker-missing') { 'InvalidClass' } else { 'AccessDenied' }
+        $property = [Microsoft.Management.Infrastructure.CimException].GetProperty('NativeErrorCode')
+        $property.GetSetMethod($true).Invoke($exception, @([Microsoft.Management.Infrastructure.NativeErrorCode]::$native))
+        throw $exception
+    }
     switch ($ClassName) {
         'Win32_OperatingSystem' {
             [pscustomobject]@{ Caption='Test OS'; Version='10.0'; BuildNumber='1'; LastBootUpTime=[datetime]'2026-01-01Z'; FreePhysicalMemory=1024; TotalVisibleMemorySize=2048 }
@@ -58,6 +65,16 @@ function Get-Process {
     [pscustomobject]@{ Name='worker'; Id=1; WorkingSet64=4096; CPU=12.5; CommandLine='SENSITIVE_SENTINEL' }
 }
 function Get-ScheduledTask {
+    if ($env:INVENTORY_TEST_FAILURE -eq 'action-types') {
+        [pscustomobject]@{ TaskName='Typed'; TaskPath='\Ops\'; Actions=@(
+            [pscustomobject]@{ Execute='%SystemRoot%\System32\job.exe'; Arguments='--password=SENSITIVE_SENTINEL' },
+            [pscustomobject]@{ Execute='"%SystemRoot%\System32\job.exe"'; Arguments='SENSITIVE_SENTINEL' },
+            [pscustomobject]@{ Execute='%SECRET_VARIABLE%\job.exe'; Arguments='SENSITIVE_SENTINEL' },
+            [pscustomobject]@{ CimClass=[pscustomobject]@{ CimClassName='MSFT_TaskComHandlerAction' }; ClassId='SENSITIVE_SENTINEL' },
+            [pscustomobject]@{ CimClass=[pscustomobject]@{ CimClassName='UnknownAction' } }
+        ); Principal=@{ UserId='DOMAIN\job' } }
+        return
+    }
     [pscustomobject]@{ TaskName='Nightly'; TaskPath='\Ops\'; State='Ready'; Actions=@(
         [pscustomobject]@{ Execute='C:\Apps\job.exe'; Arguments='--password=SENSITIVE_SENTINEL' },
         [pscustomobject]@{ Execute='C:\Apps\job.exe --password=SENSITIVE_SENTINEL'; Arguments='SENSITIVE_SENTINEL' }
@@ -94,7 +111,10 @@ function Get-Website {
     [pscustomobject]@{
         Name='Main'; Id=1; State='Started'; ApplicationPool='MainPool'
         Bindings=@{Collection=@($binding)}
-        PhysicalPath='C:\Sites\Main'
+        PhysicalPath=$(if ($env:INVENTORY_TEST_FAILURE -eq 'iis-variable-path') { '%SystemDrive%\Sites\Main' } else { 'C:\Sites\Main' })
+    }
+    if ($env:INVENTORY_TEST_FAILURE -eq 'iis-security-partial') {
+        [pscustomobject]@{ Name='Unavailable'; Id=2; State='Started'; ApplicationPool='MainPool'; Bindings=@{Collection=@()}; PhysicalPath='C:\Sites\Other' }
     }
 }
 function Get-ChildItem {
@@ -160,6 +180,7 @@ function Get-WebVirtualDirectory {
 }
 function Get-WebConfigurationProperty {
     param($PSPath, $Location, $Filter, $Name, $ErrorAction)
+    if ($env:INVENTORY_TEST_FAILURE -eq 'iis-security-partial' -and $Location -eq 'Unavailable') { throw 'SENSITIVE_SENTINEL: query failed' }
     [pscustomobject]@{ Value=$true }
 }
 function Get-WindowsFeature {

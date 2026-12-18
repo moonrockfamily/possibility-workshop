@@ -9,8 +9,9 @@ type Collection = {
   hours: number | null;
   started_at: string;
   finished_at: string;
-  status: "complete" | "truncated" | "error";
+  status: "complete" | "partial" | "truncated" | "error";
   error: string | null;
+  warnings: string[];
   next_offset: number | null;
   pages: Omit<Result, "items">[];
   items: Result["items"];
@@ -22,7 +23,7 @@ function hasUnavailableEvidence(operation: Operation, item: Result["items"][numb
     return ["provider_unavailable", "provider_unavailable_or_error", "access_denied", "unknown", "invalid_type"]
       .some(status => item.Status === status);
   }
-  if (operation === "iis_security") return item.Status === "unknown";
+  if (operation === "iis_security") return ["unknown", "unavailable", "access_denied"].some(status => item.Status === status);
   if (operation === "iis_certificates") return item.Status === "unsupported_binding" || item.Status === "certificate_not_found";
   if (operation === "service_dependencies") return item.Status === "reference_unavailable";
   if (operation === "installed_software") return item.NameStatus === "redacted_unsafe_name";
@@ -33,7 +34,7 @@ function hasUnavailableEvidence(operation: Operation, item: Result["items"][numb
         .some(status => item.SignatureStatus === status);
   }
   if (operation === "service_details" || operation === "task_actions" || operation === "iis_applications") {
-    return item.PathStatus === "unsafe_or_ambiguous";
+    return item.PathStatus === "unsafe_or_ambiguous" || item.PathStatus === "unsupported_action";
   }
   return false;
 }
@@ -51,7 +52,7 @@ export async function exportInventory(config: Config, hours = 24, executor?: Exe
         const collection: Collection = {
           target: target.id, operation, log_name: logName, hours: logName ? hours : null,
           started_at: new Date().toISOString(), finished_at: "", status: "complete",
-          error: null, next_offset: 0, pages: [], items: [], count: 0,
+          error: null, warnings: [], next_offset: 0, pages: [], items: [], count: 0,
         };
         const records = new Set<number>();
         try {
@@ -69,8 +70,9 @@ export async function exportInventory(config: Config, hours = 24, executor?: Exe
               }
               collection.items.push(item);
               if (hasUnavailableEvidence(operation, item)) {
-                collection.status = "error";
-                collection.error = "Some requested evidence was unavailable; inspect per-item status.";
+                if (collection.status === "complete") collection.status = "partial";
+                const warning = "Some requested evidence was unavailable; inspect per-item status.";
+                if (!collection.warnings.includes(warning)) collection.warnings.push(warning);
               }
             }
             collection.next_offset = result.next_offset;
@@ -89,7 +91,7 @@ export async function exportInventory(config: Config, hours = 24, executor?: Exe
   }));
   const collections = targets.flat();
   return {
-    schema_version: 1,
+    schema_version: 2,
     run_id: randomUUID(),
     started_at: startedAt,
     finished_at: new Date().toISOString(),
